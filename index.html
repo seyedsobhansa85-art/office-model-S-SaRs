@@ -372,6 +372,27 @@ function hband(pts,w,t,y,mat,g=ceilG,led=null){const c=pxs(pts);const m=addTo(g,
 function vpanel(x0,z0,x1,z1,y0,y1,t,mat,g=ceilG){const L=Math.hypot(x1-x0,z1-z0),m=new THREE.Mesh(new THREE.BoxGeometry(L,y1-y0,t),mat);
   m.position.set((x0+x1)/2,(y0+y1)/2,(z0+z1)/2);m.rotation.y=-Math.atan2(z1-z0,x1-x0);return addTo(g,m);}
 const W=px=>(px-CX)*S,Zp=py=>(py-CY)*S;
+// continuous "river" ribbon: one swept band that runs along the ceiling, bends round the corner, falls down a wall (or through the air)
+// and lands on a desk, shelf or the floor. Control points: [px,py,y, nx,ny,nz, width, thickness]; n points into the room.
+function flow(cp,mat,{led=true,inset=null,seg=260}={}){
+  const P=cp.map(c=>new THREE.Vector3(W(c[0]),c[2],Zp(c[1]))),cur=new THREE.CatmullRomCurve3(P,false,'centripetal'),n=cp.length-1;
+  const lerp=(i,f,k)=>cp[i][k]+(cp[Math.min(n,i+1)][k]-cp[i][k])*f;
+  const S=[];for(let j=0;j<=seg;j++){const u=j/seg,q=u*n,i=Math.min(n-1,Math.floor(q)),f=q-i;
+    const p=cur.getPoint(u),T=cur.getTangent(u).normalize(),N=new THREE.Vector3(lerp(i,f,3),lerp(i,f,4),lerp(i,f,5)).normalize();
+    const B=new THREE.Vector3().crossVectors(T,N).normalize(),M=new THREE.Vector3().crossVectors(B,T).normalize();S.push({p,B,M,w:lerp(i,f,6),t:lerp(i,f,7)});}
+  const sweep=(wf,tf,off,m)=>{const pos=[],idx=[];const corner=(s,a,b)=>s.p.clone().addScaledVector(s.B,a*wf(s)/2).addScaledVector(s.M,off(s)+b*tf(s)/2);
+    const faces=[[[1,1],[-1,1]],[[-1,1],[-1,-1]],[[-1,-1],[1,-1]],[[1,-1],[1,1]]];
+    for(const [A,Bc] of faces){const o=pos.length/3;for(const s of S){const a=corner(s,...A),b=corner(s,...Bc);pos.push(a.x,a.y,a.z,b.x,b.y,b.z);}
+      for(let j=0;j<S.length-1;j++){const k=o+j*2;idx.push(k,k+2,k+1,k+1,k+2,k+3);}}
+    for(const s of [S[0],S[S.length-1]]){const o=pos.length/3;for(const [a,b] of [[1,1],[-1,1],[-1,-1],[1,-1]]){const v=corner(s,a,b);pos.push(v.x,v.y,v.z);}idx.push(o,o+1,o+2,o,o+2,o+3,o,o+2,o+1,o,o+3,o+2);}
+    const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(pos,3));g.setIndex(idx);g.computeVertexNormals();
+    const mesh=new THREE.Mesh(g,m);mesh.castShadow=false;mesh.receiveShadow=true;fitG.add(mesh);return mesh;};
+  sweep(s=>s.w,s=>s.t,()=>0,mat);
+  if(inset)sweep(s=>Math.min(inset[1],s.w*.4),()=>.012,s=>s.t/2+.004,inset[0]);
+  if(led)for(const sd of [-1,1]){const keep=S.map(s=>s.p.clone());S.forEach(s=>s.p.addScaledVector(s.B,sd*(s.w/2-.06)));
+    sweep(()=>.03,()=>.012,s=>s.t/2+.002,mLedW);S.forEach((s,j)=>s.p.copy(keep[j]));}
+}
+
 // 1. reception: concrete ceiling ribbon with red inset, red floor river with light lines, red glass desk front, dark shelving
 hband([[930,880],[1000,945],[1085,965],[1150,1005],[1195,1080],[1185,1180]],.9,.16,2.82,mConcF,ceilG,true);
 hband([[930,880],[1000,945],[1085,965],[1150,1005],[1195,1080],[1185,1180]],.22,.05,2.8,mRedG);
@@ -388,11 +409,9 @@ hband([[960,235],[1050,262],[1130,330],[1210,262],[1300,232]],.8,.16,2.82,mConcF
 hband([[995,385],[1075,425],[1180,410],[1265,382]],.55,.12,2.84,mRedG);
 // 4. atelier: concrete ribbon on the ceiling that drops down the west wall into the desk, light lines on the floor
 hband([[520,252],[610,222],[720,240],[800,292],[765,380],[640,402],[545,372],[500,330]],.75,.16,2.82,mConcF,ceilG,true);
-vpanel(W(482),Zp(300),W(482),Zp(360),.75,2.82,.14,mConcF);
 for(const pts of [[[500,420],[600,450],[700,430],[820,470],[900,520]],[[520,470],[640,500],[760,480],[880,560]]]){fitG.add(extrude(band(pxs(pts),.04),.006,mLedW,.004));}
 // 5. manager: red glass river from the ceiling, down the east wall, into the red glass desk, pooling on the floor
 hband([[1440,282],[1530,248],[1645,262],[1725,318],[1702,402],[1600,432],[1515,402],[1468,342]],.7,.16,2.82,mRedG,ceilG,true);
-vpanel(W(1779),Zp(300),W(1779),Zp(370),.72,2.82,.12,mRedG);
 {const f=FIT.F.find(f=>f.t==='reddesk');const o=offsetSide(f.p.map(([x,y])=>new THREE.Vector2(x,y)),.7,true);fitG.add(extrude(new THREE.Shape(o[ccw?1:0]),.008,mRedG,.003));}
 // 6. rest space: red ribbon shelves on the wavy wall, red loop on the ceiling
 hband([[500,616],[620,618],[700,604],[800,601],[880,608]],.3,.05,1.45,mRedG,fitG);
@@ -403,7 +422,7 @@ hband([[505,650],[610,628],[730,660],[810,710],[720,770],[590,755],[520,710]],.5
 //    long rounded table along the room with four chairs, light rings above
 {const xw=W(1539)+.04,z0=Zp(684),z1=Zp(818);
  for(let k=0;k<5;k++){const y=1.05+k*.36,pts=[];for(let i=0;i<=30;i++){const z=z0+(z1-z0)*i/30;pts.push(new THREE.Vector2(xw+(.24+.14*Math.sin(z*2.3+k*1.3)),-z));}
-   const back=[new THREE.Vector2(xw,-z1),new THREE.Vector2(xw,-z0)];addTo(fitG,extrude(new THREE.Shape([...back.reverse(),...pts.reverse()]),.06,mConcF,y,true));
+   const back=[new THREE.Vector2(xw,-z1),new THREE.Vector2(xw,-z0)];addTo(fitG,extrude(new THREE.Shape([...back.reverse(),...pts.reverse()]),.06,k===1?mRedG:mConcF,y,true));
    const l=new THREE.Mesh(new THREE.BoxGeometry(.02,.02,z1-z0-.1),mLedW);l.position.set(xw+.03,y-.03,(z0+z1)/2);fitG.add(l);}
  const zs=Zp(822)-.3,xa=W(1560),xb=W(1745);
  addTo(fitG,new THREE.Mesh(new THREE.BoxGeometry(xb-xa,.85,.55),mWhiteS)).position.set((xa+xb)/2,.425,zs);
@@ -417,6 +436,21 @@ hband([[505,650],[610,628],[730,660],[810,710],[720,770],[590,755],[520,710]],.5
  addTo(fitG,new THREE.Mesh(new THREE.CylinderGeometry(.21,.17,.12,32),mSan)).position.set(bx,.96,bz);
  const mir=new THREE.Mesh(new THREE.BoxGeometry(1.6,.8,.02),mGlass);mir.position.set(bx,1.55,zb-.02);fitG.add(mir);
  const l=new THREE.Mesh(new THREE.BoxGeometry(1.6,.02,.02),mLedW);l.position.set(bx,1.13,zb-.04);fitG.add(l);}
+// rivers that actually flow: ceiling -> corner -> wall (or free fall) -> desk / shelf / floor
+// atelier: concrete river with a red vein, from the ceiling ribbon round the west wall, down, across the floor and up onto the desk
+flow([[600,318,2.9,0,-1,0,.7,.12],[520,326,2.9,0,-1,0,.7,.12],[484,330,2.78,.7,-.7,0,.7,.1],[476,334,2.2,1,0,0,.7,.08],[476,340,.9,1,0,0,.7,.07],[480,344,.12,.7,.7,0,.7,.05],
+  [503,346,.03,0,1,0,.7,.04],[523,346,.12,-.7,.7,0,.68,.05],[526,346,.6,-1,0,0,.66,.05],[531,346,.8,-.3,.95,0,.66,.04],[560,346,.8,0,1,0,.62,.03],[620,344,.8,0,1,0,.5,.03]],mConcF,{inset:[mRedG,.14]});
+// manager: red river from the ceiling loop down the east wall, across the floor into the red desk
+flow([[1690,318,2.9,0,-1,0,.66,.12],[1760,328,2.9,0,-1,0,.66,.12],[1781,332,2.78,-.7,-.7,0,.66,.1],[1785,338,2.2,-1,0,0,.66,.07],[1785,346,.9,-1,0,0,.66,.06],
+  [1781,352,.12,-.7,.7,0,.66,.04],[1758,354,.02,0,1,0,.66,.025],[1733,352,.02,0,1,0,.66,.025]],mRedG);
+// reception: red river from the ceiling ribbon to the east wall, down beside the shelves and across the floor into the red desk
+flow([[1160,1000,2.9,0,-1,0,.5,.1],[1250,1006,2.9,0,-1,0,.5,.1],[1320,1010,2.9,0,-1,0,.5,.1],[1339,1012,2.78,-.7,-.7,0,.5,.08],[1342,1013,2.1,-1,0,0,.5,.06],[1342,1014,.9,-1,0,0,.5,.05],
+  [1338,1015,.12,-.7,.7,0,.5,.04],[1305,1018,.02,0,1,0,.5,.025],[1276,1022,.02,0,1,0,.5,.025]],mRedG);
+// workspace: the red ceiling band pours down as a free-falling ribbon and lands on the end of the long desk
+flow([[1120,418,2.9,0,-1,0,.55,.1],[1040,404,2.9,0,-1,0,.55,.1],[1002,392,2.72,0,-.6,.8,.55,.08],[996,390,2.0,0,0,1,.55,.06],[996,388,1.1,0,0,1,.55,.05],
+  [998,384,.8,0,.8,.6,.55,.04],[1004,370,.775,0,1,0,.52,.03],[1012,330,.775,0,1,0,.45,.03]],mRedG);
+// lounge: the red ceiling loop runs to the wavy wall, falls and turns into the red shelf
+flow([[700,690,2.92,0,-1,0,.3,.1],[700,640,2.92,0,-1,0,.3,.1],[700,621,2.8,0,-.7,.7,.3,.08],[700,616,2.2,0,0,1,.3,.06],[700,616,1.75,0,0,1,.3,.05],[700,620,1.5,0,.7,.7,.3,.05],[708,630,1.47,0,1,0,.3,.05]],mRedG,{led:false});
 noCeilShadow();
 const innerFacade=new THREE.Group();walls.add(innerFacade);
 {innerFacade.add(Object.assign(extrude(band(arc,0.04),H,mGlass),{castShadow:false}));innerFacade.add(extrude(band(arc,0.1),0.08,mFrame));
